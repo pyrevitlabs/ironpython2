@@ -457,6 +457,29 @@ class CliClassTestCase(IronPythonTestCase):
         else:
             self.assertUnreachable()
 
+    @unittest.skipIf(is_netcoreapp, 'built without FEATURE_CUSTOM_TYPE_DESCRIPTOR')
+    def test_type_descs_getter_error(self):
+        """Regression for https://github.com/pyrevitlabs/pyRevit/issues/4576"""
+        from IronPythonTest import TypeDescTests
+
+        test = TypeDescTests()
+
+        class foo(object):
+            good = property(lambda self: 'hello')
+            @property
+            def bad(self): raise ValueError('not ready')
+
+        x = test.GetProperties(foo())
+        self.assertEqual(x['good'].PropertyType, clr.GetClrType(str))
+        self.assertEqual(x['bad'].PropertyType, clr.GetClrType(object))
+        self.assertRaises(ValueError, x['bad'].GetValue, foo())
+
+        class leaving(object):
+            @property
+            def bad(self): raise SystemExit()
+
+        self.assertRaises(SystemExit, test.GetProperties, leaving())
+
     def test_char(self):
         for x in range(256):
             c = System.Char.Parse(chr(x))
