@@ -8,6 +8,8 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Reflection;
+using System.Threading;
+using IronPython.Runtime.Exceptions;
 using IronPython.Runtime.Types;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Actions.Calls;
@@ -86,21 +88,21 @@ namespace IronPython.Runtime.Operations {
                     if (!(o is string s)) continue;
 
                     PythonTypeSlot attrSlot = null;
-                    object attrVal;
+                    Type attrType;
 
                     if (self is OldInstance) {
+                        object attrVal;
                         if (((OldInstance)self)._class.TryLookupSlot(s, out attrVal)) {
                             attrSlot = attrVal as PythonTypeSlot;
                         } else if (!((OldInstance)self).Dictionary.TryGetValue(s, out attrVal)) {
                             attrVal = ObjectOps.__getattribute__(DefaultContext.DefaultCLS, self, s);
                         }
+                        attrType = GetValueType(attrVal);
                     } else {
                         PythonType dt = DynamicHelpers.GetPythonType(self);
                         dt.TryResolveSlot(DefaultContext.DefaultCLS, s, out attrSlot);
-                        attrVal = ObjectOps.__getattribute__(DefaultContext.DefaultCLS, self, s);
+                        attrType = GetAttributeType(self, s);
                     }
-
-                    Type attrType = (attrVal == null) ? typeof(NoneTypeOps) : attrVal.GetType();
 
                     if ((attrSlot != null && ShouldIncludeProperty(attrSlot, attributes)) ||
                         (attrSlot == null && ShouldIncludeInstanceMember(s, attributes))) {
@@ -110,6 +112,25 @@ namespace IronPython.Runtime.Operations {
             }
 
             return descrs.ToArray();
+        }
+
+        private static Type GetValueType(object value) {
+            return (value == null) ? typeof(NoneTypeOps) : value.GetType();
+        }
+
+        /// <summary>
+        /// Reads the attribute to learn its type. A getter that raises is typed as object: WPF asks
+        /// for the properties while it lays out a window, where the error would end the process.
+        /// </summary>
+        private static Type GetAttributeType(object self, string name) {
+            try {
+                return GetValueType(ObjectOps.__getattribute__(DefaultContext.DefaultCLS, self, name));
+            } catch (Exception ex) when (!(ex is OutOfMemoryException
+                || ex is ThreadAbortException
+                || ex is SystemExitException
+                || ex is KeyboardInterruptException)) {
+                return typeof(object);
+            }
         }
 
         private static bool ShouldIncludeInstanceMember(string memberName, Attribute[] attributes) {
